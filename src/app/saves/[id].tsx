@@ -1,5 +1,5 @@
+import { getSupabase } from "@/lib/supabase";
 import { CategoryChip } from "@/components/category-chip";
-import { supabase } from "@/lib/supabase";
 import { dueLabel, nextIntervalLabel, savedAgo } from "@/lib/spaced-repetition";
 import { useSavesStore } from "@/stores/saves-store";
 import type { Save } from "@/types";
@@ -37,16 +37,18 @@ export default function SaveDetailScreen() {
     if (storeSave || loadedIds.includes(id)) return;
     let cancelled = false;
     // deep-link / notification path: fetch directly
-    void supabase
-      .from("saves")
-      .select("*")
-      .eq("id", id)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (cancelled) return;
-        if (data) setRemoteSave(data as Save);
-        setLoadedIds((prev) => [...prev, id]);
-      });
+    (async () => {
+      const supa = await getSupabase();
+      if (!supa || cancelled) return;
+      const { data } = await supa
+        .from("saves")
+        .select("*")
+        .eq("id", id)
+        .maybeSingle();
+      if (cancelled) return;
+      if (data) setRemoteSave(data as Save);
+      setLoadedIds((prev) => [...prev, id]);
+    })();
     return () => {
       cancelled = true;
     };

@@ -1,4 +1,4 @@
-import { supabase } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase";
 import type { Save } from "@/types";
 import { create } from "zustand";
 
@@ -24,6 +24,15 @@ interface SavesState {
   resetSaveStatus: () => void;
 }
 
+let supabaseClient: Awaited<ReturnType<typeof getSupabase>> | null = null;
+
+async function getSupa() {
+  if (!supabaseClient) {
+    supabaseClient = await getSupabase();
+  }
+  return supabaseClient;
+}
+
 export const useSavesStore = create<SavesState>((set, get) => ({
   saves: [],
   dueSaves: [],
@@ -40,7 +49,9 @@ export const useSavesStore = create<SavesState>((set, get) => ({
   },
 
   refresh: async () => {
-    const { data, error } = await supabase
+    const supa = await getSupa();
+    if (!supa) return;
+    const { data, error } = await supa
       .from("saves")
       .select("*")
       .eq("is_archived", false)
@@ -52,9 +63,14 @@ export const useSavesStore = create<SavesState>((set, get) => ({
   setCategoryFilter: (category) => set({ categoryFilter: category }),
 
   saveUrl: async (url) => {
+    const supa = await getSupa();
+    if (!supa) {
+      set({ saveStatus: { state: "error", message: "Supabase not configured" } });
+      return false;
+    }
     set({ saveStatus: { state: "saving" } });
     try {
-      const { data, error } = await supabase.functions.invoke("process-save", {
+      const { data, error } = await supa.functions.invoke("process-save", {
         body: JSON.stringify({ url }),
       });
       if (error) throw new Error(error.message);
@@ -85,7 +101,9 @@ export const useSavesStore = create<SavesState>((set, get) => ({
   },
 
   reviewSave: async (id) => {
-    const { data, error } = await supabase.rpc("review_save", { p_save_id: id });
+    const supa = await getSupa();
+    if (!supa) return "Supabase not configured";
+    const { data, error } = await supa.rpc("review_save", { p_save_id: id } as any);
     if (error) return error.message;
     set({
       saves: get().saves.map((s) =>
@@ -103,34 +121,42 @@ export const useSavesStore = create<SavesState>((set, get) => ({
   },
 
   toggleFavourite: async (id) => {
+    const supa = await getSupa();
+    if (!supa) return;
     const target = get().saves.find((s) => s.id === id);
     if (!target) return;
     const next = !target.is_favourite;
     set({ saves: get().saves.map((s) => (s.id === id ? { ...s, is_favourite: next } : s)) });
-    await supabase.from("saves").update({ is_favourite: next }).eq("id", id);
+    await supa.from("saves").update({ is_favourite: next }).eq("id", id);
   },
 
   archive: async (id) => {
+    const supa = await getSupa();
+    if (!supa) return;
     set({
       saves: get().saves.filter((s) => s.id !== id),
       dueSaves: get().dueSaves.filter((s) => s.id !== id),
     });
-    await supabase.from("saves").update({ is_archived: true }).eq("id", id);
+    await supa.from("saves").update({ is_archived: true }).eq("id", id);
   },
 
   remove: async (id) => {
+    const supa = await getSupa();
+    if (!supa) return;
     set({
       saves: get().saves.filter((s) => s.id !== id),
       dueSaves: get().dueSaves.filter((s) => s.id !== id),
     });
-    await supabase.from("saves").delete().eq("id", id);
+    await supa.from("saves").delete().eq("id", id);
   },
 
   resetSaveStatus: () => set({ saveStatus: { state: "idle" }, lastSaved: null }),
 }));
 
 async function loadDue(set: (partial: Partial<SavesState>) => void) {
-  const { data, error } = await supabase
+  const supa = await getSupa();
+  if (!supa) return;
+  const { data, error } = await supa
     .from("saves")
     .select("*")
     .eq("is_archived", false)

@@ -1,4 +1,4 @@
-import { supabase } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase";
 import type { Profile } from "@/types";
 import { create } from "zustand";
 import type { Session } from "@supabase/supabase-js";
@@ -14,50 +14,74 @@ interface AuthState {
   loadProfile: () => Promise<void>;
 }
 
+let supabaseClient: Awaited<ReturnType<typeof getSupabase>> | null = null;
+
+async function getSupa() {
+  if (!supabaseClient) {
+    supabaseClient = await getSupabase();
+  }
+  return supabaseClient;
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   session: null,
   profile: null,
   initialized: false,
 
   init: () => {
-    supabase.auth.getSession().then(({ data }) => {
+    let cancelled = false;
+    (async () => {
+      const supa = await getSupa();
+      if (!supa || cancelled) return () => {};
+      const { data } = await supa.auth.getSession();
+      if (cancelled) return;
       set({ session: data.session, initialized: true });
       if (data.session) void get().loadProfile();
-    });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      set({ session });
-      if (session) void get().loadProfile();
-      else set({ profile: null });
-    });
-    return () => data.subscription.unsubscribe();
+      const { data: authData } = supa.auth.onAuthStateChange((_event, session) => {
+        set({ session });
+        if (session) void get().loadProfile();
+        else set({ profile: null });
+      });
+      return () => authData.subscription.unsubscribe();
+    })();
+    return () => {
+      cancelled = true;
+    };
   },
 
   signIn: async (email, password) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const supa = await getSupa();
+    if (!supa) return "Supabase not configured";
+    const { error } = await supa.auth.signInWithPassword({ email, password });
     return error ? error.message : null;
   },
 
   signUp: async (email, password) => {
+    const supa = await getSupa();
+    if (!supa) return "Supabase not configured";
     if (password.length < 6) return "Password must be at least 6 characters";
-    const { error } = await supabase.auth.signUp({
+    const { error } = await supa.auth.signUp({
       email,
       password,
       options: { emailRedirectTo: undefined },
     });
     if (error) return error.message;
-    // if email confirmation is disabled the session is live immediately
-    const { data } = await supabase.auth.getSession();
+    const { data } = await supa.auth.getSession();
     set({ session: data.session, initialized: true });
     return null;
   },
 
   signOutUser: async () => {
-    await supabase.auth.signOut();
+    const supa = await getSupa();
+    if (!supa) return;
+    await supa.auth.signOut();
     set({ session: null, profile: null });
   },
 
   loadProfile: async () => {
-    const { data } = await supabase.from("profiles").select("*").maybeSingle();
+    const supa = await getSupa();
+    if (!supa) return;
+    const { data } = await supa.from("profiles").select("*").maybeSingle();
     set({ profile: data as Profile | null });
   },
 }));

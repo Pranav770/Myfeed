@@ -1,6 +1,6 @@
 import { SaveCard } from "@/components/save-card";
 import { EmptyState } from "@/components/empty-state";
-import { supabase } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase";
 import { useSavesStore } from "@/stores/saves-store";
 import type { Save } from "@/types";
 import { FlashList } from "@shopify/flash-list";
@@ -42,26 +42,32 @@ export default function SearchScreen() {
 
   const runSearch = async (q: string) => {
     let embedding: number[] | null = null;
-    try {
-      const { data, error } = await supabase.functions.invoke("query-embed", {
-        body: JSON.stringify({ query: q }),
-      });
-      if (!error && data?.embedding) embedding = data.embedding as number[];
-    } catch {
-      // function missing / offline — fall through to keyword-only fallback
+    const supa = await getSupabase();
+    if (supa) {
+      try {
+        const { data, error } = await supa.functions.invoke("query-embed", {
+          body: JSON.stringify({ query: q }),
+        });
+        if (!error && data?.embedding) embedding = data.embedding as number[];
+      } catch {
+        // function missing / offline — fall through to keyword-only fallback
+      }
     }
 
     if (embedding) {
-      const { data, error } = await supabase.rpc("search_saves", {
-        query_embedding: `[${embedding.join(",")}]`,
-        similarity_threshold: 0.3,
-        match_count: 40,
-      });
-      if (!error && data) {
-        setResults(data as unknown as Save[]);
-        setSemantic(true);
-        setSearching(false);
-        return;
+      const supa2 = await getSupabase();
+      if (supa2) {
+        const { data, error } = await supa2.rpc("search_saves", {
+          query_embedding: `[${embedding.join(",")}]`,
+          similarity_threshold: 0.3,
+          match_count: 40,
+        } as any);
+        if (!error && data) {
+          setResults(data as unknown as Save[]);
+          setSemantic(true);
+          setSearching(false);
+          return;
+        }
       }
     }
 
@@ -79,7 +85,7 @@ export default function SearchScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-zinc-50 dark:bg-zinc-950" edges={["top"]}>
+    <SafeAreaView className="flex-1 bg-zinc-50 dark:bg-zinc-900" edges={["top"]}>
       <View className="gap-3 px-4 pb-2 pt-3">
         <Text className="text-[22px] font-bold text-zinc-900 dark:text-zinc-50">Search</Text>
         <TextInput
